@@ -1,3 +1,4 @@
+const { registerRubleController } = require('./ruble.controller');
 const crypto = require('node:crypto');
 const { getReply } = require('../services/reply.service');
 const {
@@ -46,6 +47,8 @@ const mainButtons = {
     [{ text: '📉 Общие средние траты', callback_data: 'averages:all' }],
     [{ text: '🗂 Мои траты по категории', callback_data: 'category-report:mine' }],
     [{ text: '👥 Общие траты по категории', callback_data: 'category-report:all' }],
+    [{ text: '💵 Внести рублёвый доход', callback_data: 'ruble:add' }],
+    [{ text: '📒 Показать рублёвые доходы', callback_data: 'ruble:show' }],
   ] },
 };
 const bankButtons = {
@@ -159,9 +162,12 @@ function registerMessageController(bot, {
   selectCurrency = setCashCurrency,
   createCurrency = addCustomCurrency,
   readTransactions = loadTransactions,
+  readRubleIncomes,
+  saveRuble,
   now = () => new Date(),
 } = {}) {
   const state = new Map();
+  registerRubleController(bot, { state, mainButtons, readRubleIncomes, saveRuble });
 
   async function completeAppStore(context, pending) {
     let result;

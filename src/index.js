@@ -8,6 +8,12 @@ async function main() {
   const config = loadConfig();
   await migrateAppStoreReceipts();
   const bot = createBot(config);
+  const commands = await bot.telegram.getMyCommands();
+  await bot.telegram.setMyCommands([
+    ...commands.filter(({ command }) => !['add_ruble', 'show_ruble'].includes(command)),
+    { command: 'add_ruble', description: 'Внести рублёвый доход' },
+    { command: 'show_ruble', description: 'Показать рублёвые доходы' },
+  ]);
   const reminder = createMonthlyReminder({ telegram: bot.telegram, ownerIds: config.ownerIds });
   process.once('SIGINT', () => { reminder.stop(); bot.stop('SIGINT'); });
   process.once('SIGTERM', () => { reminder.stop(); bot.stop('SIGTERM'); });

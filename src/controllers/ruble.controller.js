@@ -1,0 +1,126 @@
+const crypto = require('node:crypto');
+const { loadRubleIncomes, saveRubleIncome, parseRubleAmount, rubleAmount,
+  formatRubleIncomes } = require('../services/ruble-income.service');
+const { parseReportDate, availableYears, availableMonths, MONTH_NAMES } = require('../services/statistics.service');
+
+function buttons(token, kind, values) {
+  return { reply_markup: { inline_keyboard: values.map(([value, text]) =>
+    [{ text, callback_data: `ruble:${kind}:${token}:${value}` }]) } };
+}
+
+function registerRubleController(bot, { state, mainButtons,
+  readRubleIncomes = loadRubleIncomes, saveRuble = saveRubleIncome }) {
+  async function start(context, kind) {
+    state.delete(context.chat.id);
+    if (kind === 'add') {
+      state.set(context.chat.id, { step: 'ruble-amount' });
+      await context.reply('Введите сумму дохода в рублях. Для отмены отправьте /cancel.');
+      return;
+    }
+    const incomes = (await readRubleIncomes()).filter((item) => item.owner === context.from.id);
+    const years = availableYears(incomes);
+    if (!years.length) {
+      await context.reply('Рублёвых доходов пока нет.', mainButtons);
+      return;
+    }
+    const token = crypto.randomBytes(4).toString('hex');
+    state.set(context.chat.id, { step: 'ruble-year', incomes, years, token });
+    await context.reply('Выберите год.', buttons(token, 'year', years.map((year) => [year, year])));
+  }
+
+  async function complete(context, pending, name) {
+    try {
+      await saveRuble({ owner: context.from.id, cents: pending.cents, date: pending.date, name });
+    } catch {
+      await context.reply('Не удалось сохранить доход. Попробуйте выбрать или написать наименование ещё раз.');
+      return;
+    }
+    state.delete(context.chat.id);
+    await context.reply(`Доход сохранён: ${pending.date.split('-').reverse().join('.')} – ${rubleAmount(pending.cents)}₽ (${name}).`, mainButtons);
+  }
+
+  bot.on('callback_query', async (context, next) => {
+    const action = context.callbackQuery.data;
+    if (!action?.startsWith('ruble:')) return next();
+    await context.answerCbQuery();
+    try {
+      if (action === 'ruble:add' || action === 'ruble:show') {
+        await start(context, action.slice(6));
+        return;
+      }
+      const [, kind, token, value] = action.split(':');
+      const pending = state.get(context.chat.id);
+      if (!pending || pending.token !== token) return;
+      if (kind === 'name' && pending.step === 'ruble-name' && pending.names[Number(value)]) {
+        await complete(context, pending, pending.names[Number(value)]);
+      } else if (kind === 'year' && pending.step === 'ruble-year' && pending.years.includes(value)) {
+        const months = availableMonths(pending.incomes, value);
+        state.set(context.chat.id, { ...pending, step: 'ruble-month', year: value, months });
+        await context.reply('Выберите месяц или весь год.', buttons(token, 'month',
+          [...months.map((month) => [month, MONTH_NAMES[Number(month) - 1]]), ['all', 'За весь год']]));
+      } else if (kind === 'month' && pending.step === 'ruble-month'
+        && (value === 'all' || pending.months.includes(value))) {
+        for (const message of formatRubleIncomes(pending.incomes,
+          { year: pending.year, month: value === 'all' ? undefined : value })) {
+          await context.reply(message, mainButtons);
+        }
+        state.delete(context.chat.id);
+      }
+    } catch {
+      await context.reply('Не удалось загрузить доходы. Попробуйте ещё раз.', mainButtons);
+    }
+  });
+
+  bot.on('message', async (context, next) => {
+    const input = context.message.text?.trim();
+    const command = /^\/(add_ruble|show_ruble)(?:@\w+)?$/i.exec(input || '');
+    if (command) {
+      try { await start(context, command[1].toLowerCase() === 'add_ruble' ? 'add' : 'show'); }
+      catch { await context.reply('Не удалось загрузить доходы. Попробуйте ещё раз.', mainButtons); }
+      return;
+    }
+    const pending = state.get(context.chat.id);
+    if (!pending?.step.startsWith('ruble-')) return next();
+    if (input === '/cancel') {
+      state.delete(context.chat.id);
+      await context.reply('Действие отменено.', mainButtons);
+    } else if (input?.startsWith('/')) {
+      state.delete(context.chat.id);
+      return next();
+    } else if (pending.step === 'ruble-amount') {
+      const cents = parseRubleAmount(input);
+      if (cents === null) {
+        await context.reply('Введите положительную сумму, например 1000 или 1000,50.');
+      } else {
+        state.set(context.chat.id, { step: 'ruble-date', cents });
+        await context.reply('Введите дату дохода в формате ДД.ММ.ГГГГ.');
+      }
+    } else if (pending.step === 'ruble-date') {
+      const date = parseReportDate(input);
+      if (!date) {
+        await context.reply('Введите существующую дату в формате ДД.ММ.ГГГГ.');
+        return;
+      }
+      try {
+        const incomes = (await readRubleIncomes()).filter((item) => item.owner === context.from.id);
+        const names = [...new Set(incomes.map((item) => item.name))];
+        const token = crypto.randomBytes(4).toString('hex');
+        state.set(context.chat.id, { ...pending, step: 'ruble-name', date, names, token });
+        await context.reply('Выберите наименование дохода или напишите новое.',
+          buttons(token, 'name', names.map((name, index) => [index, name])));
+      } catch {
+        await context.reply('Не удалось загрузить наименования. Пришлите дату ещё раз.');
+      }
+    } else if (pending.step === 'ruble-name') {
+      if (!input || input.length > 200 || /[\r\n]/.test(input)) {
+        await context.reply('Напишите наименование одной строкой, от 1 до 200 символов.');
+      } else {
+        await complete(context, pending, input);
+      }
+    } else {
+      await context.reply('Выберите период кнопками или отправьте /cancel.');
+    }
+  });
+}
+
+module.exports = { registerRubleController };

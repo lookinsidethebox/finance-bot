@@ -267,7 +267,7 @@ test('category report asks for a category, then both dates and shows only matchi
     now: () => new Date('2026-10-10T23:30:00.000Z'),
   }, ['123', '456']);
   await bot.handleUpdate(messageUpdate());
-  assert.deepEqual(sent[0][2].reply_markup.inline_keyboard.slice(7).map((row) => row[0].callback_data),
+  assert.deepEqual(sent[0][2].reply_markup.inline_keyboard.slice(7, 9).map((row) => row[0].callback_data),
     ['category-report:mine', 'category-report:all']);
   await bot.handleUpdate(callbackUpdate('category-report:mine', 101));
   assert.match(sent.at(-1)[1], /По какой категории/);
@@ -673,4 +673,74 @@ test('Hipotekarna file is processed as EUR without a currency question', async (
   assert.equal(processed[0].currency, 'EUR');
   assert.match(sent.at(-1)[1], /обработано списаний 1/);
   assert.equal(sent.some(([, text]) => text.includes('Какая валюта')), false);
+});
+
+test('ruble income asks amount, date and learned name; saves for its owner', async () => {
+  const saved = [];
+  const { bot, sent } = createHarness({
+    readRubleIncomes: async () => [
+      { owner: ownerId, name: 'Зарплата' }, { owner: 456, name: 'Чужой доход' },
+    ],
+    saveRuble: async (income) => saved.push(income),
+  });
+  await bot.handleUpdate(messageUpdate({ content: { text: '/add_ruble' } }));
+  await bot.handleUpdate(messageUpdate({ content: { text: '0' } }));
+  assert.match(sent.at(-1)[1], /положительную/);
+  await bot.handleUpdate(messageUpdate({ content: { text: '1000,50' } }));
+  await bot.handleUpdate(messageUpdate({ content: { text: '31.02.2026' } }));
+  assert.match(sent.at(-1)[1], /существующую дату/);
+  await bot.handleUpdate(messageUpdate({ content: { text: '01.01.2026' } }));
+  const names = sent.at(-1)[2].reply_markup.inline_keyboard;
+  assert.deepEqual(names.map((row) => row[0].text), ['Зарплата']);
+  await bot.handleUpdate(callbackUpdate(names[0][0].callback_data));
+  assert.deepEqual(saved, [{ owner: ownerId, cents: 100050, date: '2026-01-01', name: 'Зарплата' }]);
+  await bot.handleUpdate(callbackUpdate(names[0][0].callback_data));
+  assert.equal(saved.length, 1);
+
+  await bot.handleUpdate(messageUpdate({ content: { text: '/add_ruble' } }));
+  await bot.handleUpdate(messageUpdate({ content: { text: '50' } }));
+  await bot.handleUpdate(messageUpdate({ content: { text: '02.01.2026' } }));
+  await bot.handleUpdate(messageUpdate({ content: { text: 'Подарок' } }));
+  assert.equal(saved[1].name, 'Подарок');
+});
+
+test('ruble report always offers years, populated months and full year; isolates owners', async () => {
+  const { bot, sent } = createHarness({ readRubleIncomes: async () => [
+    { owner: ownerId, date: '2026-02-01', cents: 200000, name: 'Заказ' },
+    { owner: ownerId, date: '2026-01-01', cents: 100000, name: 'Зарплата' },
+    { owner: 456, date: '2025-01-01', cents: 900000, name: 'Чужой' },
+  ] });
+  await bot.handleUpdate(messageUpdate({ content: { text: '/show_ruble' } }));
+  const years = sent.at(-1)[2].reply_markup.inline_keyboard;
+  assert.deepEqual(years.map((row) => row[0].text), ['2026']);
+  await bot.handleUpdate(callbackUpdate(years[0][0].callback_data));
+  const months = sent.at(-1)[2].reply_markup.inline_keyboard;
+  assert.deepEqual(months.map((row) => row[0].text), ['январь', 'февраль', 'За весь год']);
+  await bot.handleUpdate(callbackUpdate(months[2][0].callback_data));
+  assert.equal(sent.at(-1)[1], 'январь:\n01.01.2026 – 1000₽ (Зарплата)\nфевраль:\n01.02.2026 – 2000₽ (Заказ)');
+  await bot.handleUpdate(messageUpdate({ content: { text: '/show_ruble' } }));
+  await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
+  await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
+  assert.equal(sent.at(-1)[1], '01.01.2026 – 1000₽ (Зарплата)');
+});
+
+test('ruble entry supports cancel, empty reports and save retry', async () => {
+  let fail = true;
+  const { bot, sent } = createHarness({
+    readRubleIncomes: async () => [],
+    saveRuble: async () => { if (fail) throw new Error('disk'); },
+  });
+  await bot.handleUpdate(messageUpdate({ content: { text: '/show_ruble' } }));
+  assert.match(sent.at(-1)[1], /пока нет/);
+  await bot.handleUpdate(messageUpdate({ content: { text: '/add_ruble' } }));
+  await bot.handleUpdate(messageUpdate({ content: { text: '/cancel' } }));
+  assert.match(sent.at(-1)[1], /отменено/);
+  await bot.handleUpdate(messageUpdate({ content: { text: '/add_ruble' } }));
+  await bot.handleUpdate(messageUpdate({ content: { text: '100' } }));
+  await bot.handleUpdate(messageUpdate({ content: { text: '01.01.2026' } }));
+  await bot.handleUpdate(messageUpdate({ content: { text: 'Заказ' } }));
+  assert.match(sent.at(-1)[1], /Не удалось сохранить/);
+  fail = false;
+  await bot.handleUpdate(messageUpdate({ content: { text: 'Заказ' } }));
+  assert.match(sent.at(-1)[1], /Доход сохранён/);
 });
