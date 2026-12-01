@@ -1,3 +1,4 @@
+const { groupAmount } = require('./money-format');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { categoryButtonLabel } = require('../constants/categories');
@@ -53,7 +54,7 @@ function sortedCurrencies(currencies) {
 
 function amountText(cents, currency) {
   const symbol = { EUR: '€', USD: '$', RUB: '₽', TRY: '₺' }[currency] || currency;
-  return `${moneyFormatter.format(cents / 100)} ${symbol}`;
+  return `${groupAmount(moneyFormatter.format(cents / 100))} ${symbol}`;
 }
 
 function escapeHtml(value) {

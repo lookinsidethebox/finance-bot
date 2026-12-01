@@ -693,7 +693,11 @@ test('ruble income asks amount, date and learned name; saves for its owner', asy
   const names = sent.at(-1)[2].reply_markup.inline_keyboard;
   assert.deepEqual(names.map((row) => row[0].text), ['Зарплата']);
   await bot.handleUpdate(callbackUpdate(names[0][0].callback_data));
-  assert.deepEqual(saved, [{ owner: ownerId, cents: 100050, date: '2026-01-01', name: 'Зарплата' }]);
+  const work = sent.at(-1)[2].reply_markup.inline_keyboard;
+  assert.deepEqual(work.map((row) => row[0].text), ['Бета/Гамма', 'Полная редактура']);
+  assert.equal(saved.length, 0);
+  await bot.handleUpdate(callbackUpdate(work[0][0].callback_data));
+  assert.deepEqual(saved, [{ owner: ownerId, cents: 100050, date: '2026-01-01', name: 'Зарплата', workType: 'beta' }]);
   await bot.handleUpdate(callbackUpdate(names[0][0].callback_data));
   assert.equal(saved.length, 1);
 
@@ -701,7 +705,9 @@ test('ruble income asks amount, date and learned name; saves for its owner', asy
   await bot.handleUpdate(messageUpdate({ content: { text: '50' } }));
   await bot.handleUpdate(messageUpdate({ content: { text: '02.01.2026' } }));
   await bot.handleUpdate(messageUpdate({ content: { text: 'Подарок' } }));
+  await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[1][0].callback_data));
   assert.equal(saved[1].name, 'Подарок');
+  assert.equal(saved[1].workType, 'full');
   assert.ok(edited.some((args) => args[3]?.inline_keyboard?.length === 0));
 });
 
@@ -719,11 +725,11 @@ test('ruble report always offers years, populated months and full year; isolates
   const months = sent.at(-1)[2].reply_markup.inline_keyboard;
   assert.deepEqual(months.map((row) => row[0].text), ['Январь', 'Февраль', 'За весь год']);
   await bot.handleUpdate(callbackUpdate(months[2][0].callback_data));
-  assert.equal(sent.at(-1)[1], '<b>Январь:</b>\n01.01.2026 – 1000₽ (Зарплата)\n\n<b>Февраль:</b>\n01.02.2026 – 2000₽ (Заказ)\n\n<b>Итого:</b> 3000₽');
+  assert.equal(sent.at(-1)[1], '<b>Январь:</b>\n01.01.2026 – 1 000₽ (Зарплата)\n\n<b>Февраль:</b>\n01.02.2026 – 2 000₽ (Заказ)\n\n<b>Итого:</b> 3 000₽');
   await bot.handleUpdate(messageUpdate({ content: { text: '/show_ruble' } }));
   await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
   await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
-  assert.equal(sent.at(-1)[1], '01.01.2026 – 1000₽ (Зарплата)\n\n<b>Итого:</b> 1000₽');
+  assert.equal(sent.at(-1)[1], '01.01.2026 – 1 000₽ (Зарплата)\n\n<b>Итого:</b> 1 000₽');
   assert.equal(sent.at(-1)[2].parse_mode, 'HTML');
 });
 
@@ -742,8 +748,53 @@ test('ruble entry supports cancel, empty reports and save retry', async () => {
   await bot.handleUpdate(messageUpdate({ content: { text: '100' } }));
   await bot.handleUpdate(messageUpdate({ content: { text: '01.01.2026' } }));
   await bot.handleUpdate(messageUpdate({ content: { text: 'Заказ' } }));
+  await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
   assert.match(sent.at(-1)[1], /Не удалось сохранить/);
   fail = false;
-  await bot.handleUpdate(messageUpdate({ content: { text: 'Заказ' } }));
+  await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
   assert.match(sent.at(-1)[1], /Доход сохранён/);
+});
+
+test('show_chars formats balances and remove_chars selects name before spending', async () => {
+  const spent = [];
+  const { bot, sent, edited } = createHarness({
+    readCharBalances: async ({ owner }) => {
+      assert.equal(owner, ownerId);
+      return [{ name: 'Анна', chars: 14300 }, { name: 'Якулатор', chars: 2470 }];
+    },
+    spendChars: async (request) => {
+      spent.push(request);
+      return { name: request.name, chars: 1300 };
+    },
+  });
+  await bot.handleUpdate(messageUpdate({ content: { text: '/show_chars' } }));
+  assert.equal(sent.at(-1)[1], 'Анна – 14 300 знаков\nЯкулатор – 2 470 знаков');
+  await bot.handleUpdate(messageUpdate({ content: { text: '/remove_chars' } }));
+  const people = sent.at(-1)[2].reply_markup.inline_keyboard;
+  assert.deepEqual(people.map((row) => row[0].text), ['Анна', 'Якулатор']);
+  await bot.handleUpdate(callbackUpdate(people[0][0].callback_data));
+  assert.ok(edited.length);
+  await bot.handleUpdate(messageUpdate({ content: { text: '0' } }));
+  assert.match(sent.at(-1)[1], /положительное целое/);
+  await bot.handleUpdate(messageUpdate({ content: { text: '13 000' } }));
+  assert.deepEqual(spent, [{ owner: ownerId, name: 'Анна', chars: 13000 }]);
+  assert.equal(sent.at(-1)[1], 'Анна – 1 300 знаков');
+  await bot.handleUpdate(callbackUpdate(people[0][0].callback_data));
+  assert.equal(spent.length, 1);
+});
+
+test('character commands handle empty data, cancellation and insufficient balance', async () => {
+  const { bot, sent } = createHarness({
+    readCharBalances: async () => [{ name: 'Анна', chars: 100 }],
+    spendChars: async () => { throw new Error('Доступно только 100 знаков.'); },
+  });
+  await bot.handleUpdate(messageUpdate({ content: { text: '/remove_chars' } }));
+  await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
+  await bot.handleUpdate(messageUpdate({ content: { text: '200' } }));
+  assert.match(sent.at(-1)[1], /Доступно только 100/);
+  await bot.handleUpdate(messageUpdate({ content: { text: '/cancel' } }));
+  assert.match(sent.at(-1)[1], /отменено/);
+  const empty = createHarness({ readCharBalances: async () => [] });
+  await empty.bot.handleUpdate(messageUpdate({ content: { text: '/show_chars' } }));
+  assert.match(empty.sent.at(-1)[1], /пока нет/);
 });

@@ -10,9 +10,11 @@ async function main() {
   const bot = createBot(config);
   const commands = await bot.telegram.getMyCommands();
   await bot.telegram.setMyCommands([
-    ...commands.filter(({ command }) => !['add_ruble', 'show_ruble'].includes(command)),
+    ...commands.filter(({ command }) => !['add_ruble', 'show_ruble', 'remove_chars', 'show_chars'].includes(command)),
     { command: 'add_ruble', description: 'Внести рублёвый доход' },
     { command: 'show_ruble', description: 'Показать рублёвые доходы' },
+    { command: 'remove_chars', description: 'Потратить остаток по знакам' },
+    { command: 'show_chars', description: 'Показать остаток по знакам' },
   ]);
   const reminder = createMonthlyReminder({ telegram: bot.telegram, ownerIds: config.ownerIds });
   process.once('SIGINT', () => { reminder.stop(); bot.stop('SIGINT'); });

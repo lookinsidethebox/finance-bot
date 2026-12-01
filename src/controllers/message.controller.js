@@ -1,3 +1,4 @@
+const { groupAmount } = require('../services/money-format');
 const { registerRubleController } = require('./ruble.controller');
 const crypto = require('node:crypto');
 const { getReply } = require('../services/reply.service');
@@ -49,6 +50,8 @@ const mainButtons = {
     [{ text: '👥 Общие траты по категории', callback_data: 'category-report:all' }],
     [{ text: '💵 Внести рублёвый доход', callback_data: 'ruble:add' }],
     [{ text: '📒 Показать рублёвые доходы', callback_data: 'ruble:show' }],
+    [{ text: '✍️ Потратить остаток по знакам', callback_data: 'ruble:remove-chars' }],
+    [{ text: '🔤 Показать остаток по знакам', callback_data: 'ruble:show-chars' }],
   ] },
 };
 const bankButtons = {
@@ -164,10 +167,12 @@ function registerMessageController(bot, {
   readTransactions = loadTransactions,
   readRubleIncomes,
   saveRuble,
+  readCharBalances,
+  spendChars,
   now = () => new Date(),
 } = {}) {
   const state = new Map();
-  registerRubleController(bot, { state, mainButtons, readRubleIncomes, saveRuble, now });
+  registerRubleController(bot, { state, mainButtons, readRubleIncomes, saveRuble, readCharBalances, spendChars, now });
 
   async function completeAppStore(context, pending) {
     let result;
@@ -183,7 +188,7 @@ function registerMessageController(bot, {
     state.delete(context.chat.id);
     const message = result.duplicate
       ? `Этот чек App Store уже внесён.${result.removedApple ? ' Списание Apple заменено.' : ''}`
-      : `Внесено приложений: ${result.added}. Сумма чека: ${result.total.toFixed(2)} USD.${result.removedApple ? ' Списание Apple заменено.' : ' Совпадающее списание Apple пока не найдено.'}`;
+      : `Внесено приложений: ${result.added}. Сумма чека: ${groupAmount(result.total.toFixed(2))} USD.${result.removedApple ? ' Списание Apple заменено.' : ' Совпадающее списание Apple пока не найдено.'}`;
     await context.reply(message, { ...mainButtons,
       link_preview_options: { is_disabled: true } });
   }
@@ -297,14 +302,14 @@ function registerMessageController(bot, {
     const token = crypto.randomBytes(4).toString('hex');
     const [options, currency] = await Promise.all([categories(), cashCurrency()]);
     state.set(context.chat.id, { step: 'cash-category', amount, token, categories: options });
-    await context.reply(`Выберите категорию для наличной траты ${amount.toFixed(2)} ${currency}.`,
+    await context.reply(`Выберите категорию для наличной траты ${groupAmount(amount.toFixed(2))} ${currency}.`,
       categoryButtons(token, options, 'cash'));
   }
 
   async function saveCashCategory(context, pending, category) {
     const transaction = await saveCash(pending.amount, category, { owner: context.from.id });
     state.delete(context.chat.id);
-    await context.reply(`Записала наличную трату ${transaction.amount.toFixed(2)} ${transaction.currency} в «${category}».`,
+    await context.reply(`Записала наличную трату ${groupAmount(transaction.amount.toFixed(2))} ${transaction.currency} в «${category}».`,
       mainButtons);
   }
 
@@ -327,7 +332,7 @@ function registerMessageController(bot, {
       });
       const transaction = result.pending;
       await context.reply(
-        `Выберите категорию для операции ${transaction.date}: ${transaction.description} — ${transaction.amount} ${transaction.currency}.`,
+        `Выберите категорию для операции ${transaction.date}: ${transaction.description} — ${groupAmount(transaction.amount)} ${transaction.currency}.`,
         categoryButtons(token, options),
       );
       return;
