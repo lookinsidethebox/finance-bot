@@ -5,6 +5,10 @@ const REQUIRED_HEADERS = [
   'Transaction Date', 'Transaction Time', 'Time Zone', 'Debit Amount',
   'Credit Amount', 'Currency', 'Status', 'Source', 'Target',
 ];
+const NEW_REQUIRED_HEADERS = [
+  'Currency', 'Payout method', 'Transaction date', 'Transaction time', 'Time zone',
+  'Credit amount', 'Debit amount', 'Status', 'Description',
+];
 const BALANCE_CURRENCIES = new Map([
   ['USD balance', 'USD'],
   ['EUR balance', 'EUR'],
@@ -73,11 +77,12 @@ function amountInCents(value, line) {
   return cents;
 }
 
-function transactionDate(dateText, timeText, timeZone, line) {
+function transactionDate(dateText, timeText, timeZone, line, modern = false) {
   if (timeZone.trim() !== 'UTC') {
     throw new PayoneerStatementError(`Неизвестный часовой пояс в строке ${line}.`);
   }
-  const dateMatch = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dateText.trim());
+  const dateMatch = (modern ? /^(\d{2})-(\d{2})-(\d{4})$/
+    : /^(\d{2})\/(\d{2})\/(\d{4})$/).exec(dateText.trim());
   const timeMatch = /^(\d{2}):(\d{2}):(\d{2})$/.exec(timeText.trim());
   if (!dateMatch || !timeMatch) {
     throw new PayoneerStatementError(`Некорректная дата или время в строке ${line}.`);
@@ -102,7 +107,8 @@ function parsePayoneerStatement(buffer) {
   }
   const rows = csvRows(text);
   const headers = rows.shift();
-  if (!headers || !REQUIRED_HEADERS.every((header) => headers.includes(header))
+  const modern = headers && NEW_REQUIRED_HEADERS.every((header) => headers.includes(header));
+  if (!headers || (!modern && !REQUIRED_HEADERS.every((header) => headers.includes(header)))
     || new Set(headers).size !== headers.length) {
     throw new PayoneerStatementError('Это не поддерживаемый формат выписки Payoneer.');
   }
@@ -119,6 +125,44 @@ function parsePayoneerStatement(buffer) {
       throw new PayoneerStatementError(`Некорректное число колонок в строке ${line}.`);
     }
     const value = (header) => row[columns[header]].trim();
+    if (modern) {
+      const rawDebit = value('Debit amount');
+      if (rawDebit && !/^-/.test(rawDebit) && amountInCents(rawDebit, line) > 0) {
+        throw new PayoneerStatementError(`Ожидалось отрицательное списание в строке ${line}.`);
+      }
+      const debit = amountInCents(rawDebit.replace(/^-/, ''), line);
+      const credit = amountInCents(value('Credit amount'), line);
+      if (debit > 0 && credit > 0) {
+        throw new PayoneerStatementError(`В строке ${line} одновременно указаны списание и поступление.`);
+      }
+      if (value('Status') !== 'Completed') {
+        skippedOther++;
+        continue;
+      }
+      if (debit === 0) {
+        if (credit > 0) skippedIncoming++;
+        continue;
+      }
+      const currency = value('Currency');
+      if (!/^[A-Z]{3}$/.test(currency) || value('Payout method') !== `${currency} balance`) {
+        throw new PayoneerStatementError(`Валюта суммы не совпадает с Payout method в строке ${line}.`);
+      }
+      const description = value('Description');
+      if (/^Transfer between balances - /i.test(description)) {
+        skippedTransfers++;
+        continue;
+      }
+      if (!description) throw new PayoneerStatementError(`Нет Description в строке ${line}.`);
+      const merchant = /^(?:Card charge|ATM withdrawal) \((.+)\)$/.exec(description);
+      transactions.push({
+        date: transactionDate(value('Transaction date'), value('Transaction time'),
+          value('Time zone'), line, true),
+        amount: debit / 100,
+        currency,
+        description: merchant ? merchant[1] : description,
+      });
+      continue;
+    }
     const debit = amountInCents(value('Debit Amount'), line);
     const credit = amountInCents(value('Credit Amount'), line);
     if (debit > 0 && credit > 0) {
