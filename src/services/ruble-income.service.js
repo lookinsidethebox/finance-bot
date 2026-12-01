@@ -52,26 +52,44 @@ function rubleAmount(cents) {
   return (cents / 100).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1').replace('.', ',');
 }
 
+function rubleMonthName(month) {
+  const name = MONTH_NAMES[Number(month) - 1];
+  return name[0].toUpperCase() + name.slice(1);
+}
+
+function escapeHtml(value) {
+  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
 function formatRubleIncomes(incomes, { year, month } = {}) {
   const selected = incomes.filter((income) => income.date.startsWith(`${year}-`)
     && (!month || income.date.slice(5, 7) === month)).sort((a, b) => a.date.localeCompare(b.date));
-  if (!selected.length) return ['Доходов за этот период нет.'];
+  if (!selected.length) return ['Доходов за этот период нет.\n\n<b>Итого:</b> 0₽'];
   const messages = [];
   let message = '';
   let previousMonth;
   for (const income of selected) {
     const currentMonth = income.date.slice(5, 7);
-    const heading = !month && currentMonth !== previousMonth ? `${MONTH_NAMES[Number(currentMonth) - 1]}:\n` : '';
-    const line = `${heading}${income.date.split('-').reverse().join('.')} – ${rubleAmount(income.cents)}₽ (${income.name})`;
+    const heading = !month && currentMonth !== previousMonth ? `<b>${rubleMonthName(currentMonth)}:</b>\n` : '';
+    const line = `${heading}${income.date.split('-').reverse().join('.')} – ${rubleAmount(income.cents)}₽ (${escapeHtml(income.name)})`;
     if (message.length + line.length + 1 > 3900) {
       messages.push(message);
       message = '';
     }
-    message += (message ? '\n' : '') + line;
+    message += (message ? (heading ? '\n\n' : '\n') : '') + line;
     previousMonth = currentMonth;
+  }
+  const total = selected.reduce((sum, income) => sum + BigInt(income.cents), 0n);
+  const totalAmount = `${total / 100n}${total % 100n ? ',' + String(total % 100n).padStart(2, '0').replace(/0$/, '') : ''}`;
+  const summary = `<b>Итого:</b> ${totalAmount}₽`;
+  if (message.length + summary.length + 2 > 3900) {
+    messages.push(message);
+    message = summary;
+  } else {
+    message += '\n\n' + summary;
   }
   if (message) messages.push(message);
   return messages;
 }
 
-module.exports = { loadRubleIncomes, saveRubleIncome, parseRubleAmount, rubleAmount, formatRubleIncomes };
+module.exports = { rubleMonthName, loadRubleIncomes, saveRubleIncome, parseRubleAmount, rubleAmount, formatRubleIncomes };

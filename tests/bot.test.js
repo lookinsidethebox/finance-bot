@@ -19,7 +19,7 @@ function createHarness(services, ownerIds = [String(ownerId)]) {
   });
   bot.botInfo = { id: 999, username: 'finance_test_bot', first_name: 'Test', is_bot: true };
   bot.context.telegram = {
-    sendMessage: async (...args) => { sent.push(args); },
+    sendMessage: async (...args) => { sent.push(args); return { message_id: sent.length }; },
     answerCbQuery: async () => {},
     editMessageReplyMarkup: async (...args) => { edited.push(args); },
   };
@@ -677,7 +677,7 @@ test('Hipotekarna file is processed as EUR without a currency question', async (
 
 test('ruble income asks amount, date and learned name; saves for its owner', async () => {
   const saved = [];
-  const { bot, sent } = createHarness({
+  const { bot, sent, edited } = createHarness({
     readRubleIncomes: async () => [
       { owner: ownerId, name: 'Зарплата' }, { owner: 456, name: 'Чужой доход' },
     ],
@@ -702,10 +702,11 @@ test('ruble income asks amount, date and learned name; saves for its owner', asy
   await bot.handleUpdate(messageUpdate({ content: { text: '02.01.2026' } }));
   await bot.handleUpdate(messageUpdate({ content: { text: 'Подарок' } }));
   assert.equal(saved[1].name, 'Подарок');
+  assert.ok(edited.some((args) => args[3]?.inline_keyboard?.length === 0));
 });
 
 test('ruble report always offers years, populated months and full year; isolates owners', async () => {
-  const { bot, sent } = createHarness({ readRubleIncomes: async () => [
+  const { bot, sent, edited } = createHarness({ readRubleIncomes: async () => [
     { owner: ownerId, date: '2026-02-01', cents: 200000, name: 'Заказ' },
     { owner: ownerId, date: '2026-01-01', cents: 100000, name: 'Зарплата' },
     { owner: 456, date: '2025-01-01', cents: 900000, name: 'Чужой' },
@@ -714,19 +715,21 @@ test('ruble report always offers years, populated months and full year; isolates
   const years = sent.at(-1)[2].reply_markup.inline_keyboard;
   assert.deepEqual(years.map((row) => row[0].text), ['2026']);
   await bot.handleUpdate(callbackUpdate(years[0][0].callback_data));
+  assert.ok(edited.length > 0);
   const months = sent.at(-1)[2].reply_markup.inline_keyboard;
-  assert.deepEqual(months.map((row) => row[0].text), ['январь', 'февраль', 'За весь год']);
+  assert.deepEqual(months.map((row) => row[0].text), ['Январь', 'Февраль', 'За весь год']);
   await bot.handleUpdate(callbackUpdate(months[2][0].callback_data));
-  assert.equal(sent.at(-1)[1], 'январь:\n01.01.2026 – 1000₽ (Зарплата)\nфевраль:\n01.02.2026 – 2000₽ (Заказ)');
+  assert.equal(sent.at(-1)[1], '<b>Январь:</b>\n01.01.2026 – 1000₽ (Зарплата)\n\n<b>Февраль:</b>\n01.02.2026 – 2000₽ (Заказ)\n\n<b>Итого:</b> 3000₽');
   await bot.handleUpdate(messageUpdate({ content: { text: '/show_ruble' } }));
   await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
   await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
-  assert.equal(sent.at(-1)[1], '01.01.2026 – 1000₽ (Зарплата)');
+  assert.equal(sent.at(-1)[1], '01.01.2026 – 1000₽ (Зарплата)\n\n<b>Итого:</b> 1000₽');
+  assert.equal(sent.at(-1)[2].parse_mode, 'HTML');
 });
 
 test('ruble entry supports cancel, empty reports and save retry', async () => {
   let fail = true;
-  const { bot, sent } = createHarness({
+  const { bot, sent, edited } = createHarness({
     readRubleIncomes: async () => [],
     saveRuble: async () => { if (fail) throw new Error('disk'); },
   });

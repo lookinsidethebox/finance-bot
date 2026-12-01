@@ -167,7 +167,7 @@ function registerMessageController(bot, {
   now = () => new Date(),
 } = {}) {
   const state = new Map();
-  registerRubleController(bot, { state, mainButtons, readRubleIncomes, saveRuble });
+  registerRubleController(bot, { state, mainButtons, readRubleIncomes, saveRuble, now });
 
   async function completeAppStore(context, pending) {
     let result;

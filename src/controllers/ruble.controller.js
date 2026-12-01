@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 const { loadRubleIncomes, saveRubleIncome, parseRubleAmount, rubleAmount,
-  formatRubleIncomes } = require('../services/ruble-income.service');
-const { parseReportDate, availableYears, availableMonths, MONTH_NAMES } = require('../services/statistics.service');
+  formatRubleIncomes, rubleMonthName } = require('../services/ruble-income.service');
+const { parseReportDate, availableYears, availableMonths } = require('../services/statistics.service');
 
 function buttons(token, kind, values) {
   return { reply_markup: { inline_keyboard: values.map(([value, text]) =>
@@ -9,7 +9,26 @@ function buttons(token, kind, values) {
 }
 
 function registerRubleController(bot, { state, mainButtons,
-  readRubleIncomes = loadRubleIncomes, saveRuble = saveRubleIncome }) {
+  readRubleIncomes = loadRubleIncomes, saveRuble = saveRubleIncome, now = () => new Date() }) {
+  function dateExample() {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Podgorica', day: '2-digit', month: '2-digit', year: 'numeric',
+    }).format(now()).replaceAll('/', '.');
+  }
+
+  async function clearButtons(context, messageId) {
+    try {
+      if (messageId) {
+        await context.telegram.editMessageReplyMarkup(context.chat.id, messageId, undefined,
+          { inline_keyboard: [] });
+      } else if (context.callbackQuery) {
+        await context.editMessageReplyMarkup();
+      }
+    } catch {
+      // Already removed or inaccessible messages must not block the action.
+    }
+  }
+
   async function start(context, kind) {
     state.delete(context.chat.id);
     if (kind === 'add') {
@@ -35,6 +54,7 @@ function registerRubleController(bot, { state, mainButtons,
       await context.reply('Не удалось сохранить доход. Попробуйте выбрать или написать наименование ещё раз.');
       return;
     }
+    await clearButtons(context, pending.namesMessageId);
     state.delete(context.chat.id);
     await context.reply(`Доход сохранён: ${pending.date.split('-').reverse().join('.')} – ${rubleAmount(pending.cents)}₽ (${name}).`, mainButtons);
   }
@@ -43,6 +63,7 @@ function registerRubleController(bot, { state, mainButtons,
     const action = context.callbackQuery.data;
     if (!action?.startsWith('ruble:')) return next();
     await context.answerCbQuery();
+    await clearButtons(context);
     try {
       if (action === 'ruble:add' || action === 'ruble:show') {
         await start(context, action.slice(6));
@@ -57,12 +78,12 @@ function registerRubleController(bot, { state, mainButtons,
         const months = availableMonths(pending.incomes, value);
         state.set(context.chat.id, { ...pending, step: 'ruble-month', year: value, months });
         await context.reply('Выберите месяц или весь год.', buttons(token, 'month',
-          [...months.map((month) => [month, MONTH_NAMES[Number(month) - 1]]), ['all', 'За весь год']]));
+          [...months.map((month) => [month, rubleMonthName(month)]), ['all', 'За весь год']]));
       } else if (kind === 'month' && pending.step === 'ruble-month'
         && (value === 'all' || pending.months.includes(value))) {
         for (const message of formatRubleIncomes(pending.incomes,
           { year: pending.year, month: value === 'all' ? undefined : value })) {
-          await context.reply(message, mainButtons);
+          await context.reply(message, { ...mainButtons, parse_mode: 'HTML' });
         }
         state.delete(context.chat.id);
       }
@@ -93,12 +114,14 @@ function registerRubleController(bot, { state, mainButtons,
         await context.reply('Введите положительную сумму, например 1000 или 1000,50.');
       } else {
         state.set(context.chat.id, { step: 'ruble-date', cents });
-        await context.reply('Введите дату дохода в формате ДД.ММ.ГГГГ.');
+        await context.reply(`Введите дату дохода в формате ДД.ММ.ГГГГ, например <code>${dateExample()}</code>.`,
+          { parse_mode: 'HTML' });
       }
     } else if (pending.step === 'ruble-date') {
       const date = parseReportDate(input);
       if (!date) {
-        await context.reply('Введите существующую дату в формате ДД.ММ.ГГГГ.');
+        await context.reply(`Введите существующую дату в формате ДД.ММ.ГГГГ, например <code>${dateExample()}</code>.`,
+          { parse_mode: 'HTML' });
         return;
       }
       try {
@@ -106,8 +129,9 @@ function registerRubleController(bot, { state, mainButtons,
         const names = [...new Set(incomes.map((item) => item.name))];
         const token = crypto.randomBytes(4).toString('hex');
         state.set(context.chat.id, { ...pending, step: 'ruble-name', date, names, token });
-        await context.reply('Выберите наименование дохода или напишите новое.',
+        const prompt = await context.reply('Выберите наименование дохода или напишите новое.',
           buttons(token, 'name', names.map((name, index) => [index, name])));
+        state.get(context.chat.id).namesMessageId = prompt?.message_id;
       } catch {
         await context.reply('Не удалось загрузить наименования. Пришлите дату ещё раз.');
       }

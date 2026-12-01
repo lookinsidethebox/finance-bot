@@ -32,3 +32,16 @@ test('large ruble reports split without losing entries', () => {
   assert.ok(messages.every((message) => message.length <= 3900));
   assert.equal(messages.join('\n').match(/01.01.2026/g).length, 100);
 });
+
+test('ruble reports escape names and total only the selected period including kopecks', () => {
+  const incomes = [
+    { date: '2026-01-01', cents: 100050, name: '<Заказ> & оплата' },
+    { date: '2026-02-01', cents: 203025, name: 'Зарплата' },
+    { date: '2025-01-01', cents: 999999, name: 'Прошлый год' },
+  ];
+  const monthly = formatRubleIncomes(incomes, { year: '2026', month: '01' }).join('');
+  assert.equal(monthly, '01.01.2026 – 1000,5₽ (&lt;Заказ&gt; &amp; оплата)\n\n<b>Итого:</b> 1000,5₽');
+  const yearly = formatRubleIncomes(incomes, { year: '2026' }).join('');
+  assert.match(yearly, /\n\n<b>Февраль:<\/b>/);
+  assert.ok(yearly.endsWith('<b>Итого:</b> 3030,75₽'));
+});
