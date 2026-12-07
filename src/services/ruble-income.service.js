@@ -52,7 +52,7 @@ async function loadCharBalances({ owner, file = DEFAULT_FILE, charsFile = DEFAUL
   const balances = new Map();
   function adjust(name, chars) {
     const total = (balances.get(name) || 0) + chars;
-    if (!Number.isSafeInteger(total) || total < 0) throw new Error('Некорректный остаток.');
+    if (!Number.isSafeInteger(total)) throw new Error('Некорректный остаток.');
     balances.set(name, total);
   }
   for (const income of incomes.filter((item) => item.owner === owner)) {
@@ -73,7 +73,7 @@ function removeChars({ owner, name, chars }, options = {}) {
     const balances = await loadCharBalances({ ...options, owner });
     const balance = balances.find((item) => item.name === name);
     if (!balance) throw new Error('Наименование дохода не найдено.');
-    if (chars > balance.chars) throw new Error(`Доступно только ${groupAmount(balance.chars)} знаков.`);
+    if (!Number.isSafeInteger(balance.chars - chars)) throw new Error('Слишком большое число знаков.');
     const charsFile = options.charsFile || DEFAULT_CHARS_FILE;
     const ledger = await readChars(charsFile);
     ledger.removals.push({ id: crypto.randomUUID(), owner, name, chars, date: new Date().toISOString() });

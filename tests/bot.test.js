@@ -764,7 +764,7 @@ test('show_chars formats balances and remove_chars selects name before spending'
     },
     spendChars: async (request) => {
       spent.push(request);
-      return { name: request.name, chars: 1300 };
+      return { name: request.name, chars: -1300 };
     },
   });
   await bot.handleUpdate(messageUpdate({ content: { text: '/show_chars' } }));
@@ -778,20 +778,20 @@ test('show_chars formats balances and remove_chars selects name before spending'
   assert.match(sent.at(-1)[1], /положительное целое/);
   await bot.handleUpdate(messageUpdate({ content: { text: '13 000' } }));
   assert.deepEqual(spent, [{ owner: ownerId, name: 'Анна', chars: 13000 }]);
-  assert.equal(sent.at(-1)[1], 'Анна – 1 300 знаков');
+  assert.equal(sent.at(-1)[1], 'Анна – -1 300 знаков');
   await bot.handleUpdate(callbackUpdate(people[0][0].callback_data));
   assert.equal(spent.length, 1);
 });
 
-test('character commands handle empty data, cancellation and insufficient balance', async () => {
+test('character commands handle empty data, cancellation and storage errors', async () => {
   const { bot, sent } = createHarness({
     readCharBalances: async () => [{ name: 'Анна', chars: 100 }],
-    spendChars: async () => { throw new Error('Доступно только 100 знаков.'); },
+    spendChars: async () => { throw new Error('Ошибка записи.'); },
   });
   await bot.handleUpdate(messageUpdate({ content: { text: '/remove_chars' } }));
   await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
   await bot.handleUpdate(messageUpdate({ content: { text: '200' } }));
-  assert.match(sent.at(-1)[1], /Доступно только 100/);
+  assert.match(sent.at(-1)[1], /Ошибка записи/);
   await bot.handleUpdate(messageUpdate({ content: { text: '/cancel' } }));
   assert.match(sent.at(-1)[1], /отменено/);
   const empty = createHarness({ readCharBalances: async () => [] });

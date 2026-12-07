@@ -71,15 +71,17 @@ test('character balances use openings, new payments and removals without recount
     date: '2026-12-01', workType: 'unknown' }, options));
   const removal = { owner: 123, name: 'Анна', chars: 40000 };
   const results = await Promise.allSettled([removeChars(removal, options), removeChars(removal, options)]);
-  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
-  assert.equal((await loadCharBalances({ ...options, owner: 123 }))[0].chars, 14300);
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 2);
+  assert.equal((await loadCharBalances({ ...options, owner: 123 }))[0].chars, -25700);
   assert.deepEqual(await loadCharBalances({ ...options, owner: 456 }), [{ name: 'Анна', chars: 100 }]);
-  for (const chars of [0, -1, 1.5, 999999]) {
+  for (const chars of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
     await assert.rejects(removeChars({ owner: 123, name: 'Анна', chars }, options));
   }
   await assert.rejects(removeChars({ owner: 999, name: 'Анна', chars: 1 }, options));
-  assert.equal(JSON.parse(await fs.readFile(options.charsFile)).removals.length, 1);
+  assert.equal(JSON.parse(await fs.readFile(options.charsFile)).removals.length, 2);
   await removeChars({ owner: 123, name: 'Анна', chars: 14300 }, options);
+  assert.equal((await loadCharBalances({ ...options, owner: 123 }))[0].chars, -40000);
+  await saveRubleIncome({ owner: 123, name: 'Анна', cents: 100000, date: '2026-12-02', workType: 'beta' }, options);
   assert.equal((await loadCharBalances({ ...options, owner: 123 }))[0].chars, 0);
 });
 
