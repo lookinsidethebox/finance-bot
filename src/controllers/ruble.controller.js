@@ -1,7 +1,7 @@
 const { groupAmount } = require('../services/money-format');
 const crypto = require('node:crypto');
 const { loadRubleIncomes, saveRubleIncome, parseRubleAmount, rubleAmount,
-  formatRubleIncomes, rubleMonthName, WORK_TYPES, loadCharBalances, removeChars } = require('../services/ruble-income.service');
+  formatRubleIncomes, rubleMonthName, loadCharBalances, removeChars } = require('../services/ruble-income.service');
 const { parseReportDate, availableYears, availableMonths } = require('../services/statistics.service');
 
 function buttons(token, kind, values) {
@@ -71,20 +71,12 @@ function registerRubleController(bot, { state, mainButtons,
     await context.reply('Выберите год.', buttons(token, 'year', years.map((year) => [year, year])));
   }
 
-  async function askWork(context, pending, name) {
-    await clearButtons(context, pending.namesMessageId);
-    const next = { ...pending, step: 'ruble-work', name, token: crypto.randomBytes(4).toString('hex') };
-    state.set(context.chat.id, next);
-    await context.reply('За какую работу этот доход?', buttons(next.token, 'work',
-      Object.entries(WORK_TYPES).map(([key, value]) => [key, value.name])));
-  }
-
   async function complete(context, pending, name) {
     try {
-      await saveRuble({ owner: context.from.id, cents: pending.cents, date: pending.date, name, workType: pending.workType });
+      await saveRuble({ owner: context.from.id, cents: pending.cents, date: pending.date, name });
     } catch {
-      await context.reply('Не удалось сохранить доход. Выберите вид работы ещё раз.',
-        buttons(pending.token, 'work', Object.entries(WORK_TYPES).map(([key, value]) => [key, value.name])));
+      await context.reply('Не удалось сохранить доход. Выберите или напишите наименование ещё раз.',
+        buttons(pending.token, 'name', pending.names.map((value, index) => [index, value])));
       return;
     }
     await clearButtons(context, pending.namesMessageId);
@@ -106,9 +98,7 @@ function registerRubleController(bot, { state, mainButtons,
       const pending = state.get(context.chat.id);
       if (!pending || pending.token !== token) return;
       if (kind === 'name' && pending.step === 'ruble-name' && pending.names[Number(value)]) {
-        await askWork(context, pending, pending.names[Number(value)]);
-      } else if (kind === 'work' && pending.step === 'ruble-work' && Object.hasOwn(WORK_TYPES, value)) {
-        await complete(context, { ...pending, workType: value }, pending.name);
+        await complete(context, pending, pending.names[Number(value)]);
       } else if (kind === 'person' && pending.step === 'ruble-chars-person'
         && pending.balances[Number(value)]) {
         const balance = pending.balances[Number(value)];
@@ -164,9 +154,6 @@ function registerRubleController(bot, { state, mainButtons,
       } catch (error) {
         await context.reply(`Не удалось списать знаки. ${error.message} Попробуйте ещё раз.`);
       }
-    } else if (pending.step === 'ruble-work') {
-      await context.reply('Выберите вид работы кнопкой.', buttons(pending.token, 'work',
-        Object.entries(WORK_TYPES).map(([key, value]) => [key, value.name])));
     } else if (pending.step === 'ruble-amount') {
       const cents = parseRubleAmount(input);
       if (cents === null) {
@@ -198,7 +185,7 @@ function registerRubleController(bot, { state, mainButtons,
       if (!input || input.length > 200 || /[\r\n]/.test(input)) {
         await context.reply('Напишите наименование одной строкой, от 1 до 200 символов.');
       } else {
-        await askWork(context, pending, input);
+        await complete(context, pending, input);
       }
     } else {
       await context.reply('Выберите период кнопками или отправьте /cancel.');

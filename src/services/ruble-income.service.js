@@ -6,10 +6,7 @@ const { parseReportDate, MONTH_NAMES } = require('./statistics.service');
 
 const DEFAULT_FILE = path.join(__dirname, '../../data/ruble-incomes.json');
 const DEFAULT_CHARS_FILE = path.join(__dirname, '../../data/ruble-chars.json');
-const WORK_TYPES = Object.freeze({
-  beta: { name: 'Бета/Гамма', charsPerThousand: 40000 },
-  full: { name: 'Полная редактура', charsPerThousand: 20000 },
-});
+const CHARS_PER_THOUSAND = 40000;
 let queue = Promise.resolve();
 
 async function writeJson(file, data) {
@@ -23,11 +20,10 @@ async function writeJson(file, data) {
   }
 }
 
-function earnedChars(cents, workType) {
-  const rate = WORK_TYPES[workType];
-  if (!rate || !Number.isSafeInteger(cents) || cents <= 0) throw new Error('Выберите вид работы.');
+function earnedChars(cents) {
+  if (!Number.isSafeInteger(cents) || cents <= 0) throw new Error('Некорректная сумма.');
   // Round fractional characters down; calculate with integers to preserve kopecks.
-  const chars = Number(BigInt(cents) * BigInt(rate.charsPerThousand) / 100000n);
+  const chars = Number(BigInt(cents) * BigInt(CHARS_PER_THOUSAND) / 100000n);
   if (!Number.isSafeInteger(chars)) throw new Error('Слишком большая сумма.');
   return chars;
 }
@@ -102,7 +98,7 @@ function parseRubleAmount(input) {
   return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
 }
 
-function saveRubleIncome({ owner, cents, date, name, workType }, { file = DEFAULT_FILE } = {}) {
+function saveRubleIncome({ owner, cents, date, name }, { file = DEFAULT_FILE } = {}) {
   const task = queue.then(async () => {
     if (!Number.isSafeInteger(owner) || owner <= 0 || !Number.isSafeInteger(cents) || cents <= 0
       || parseReportDate(date) !== date || typeof name !== 'string'
@@ -110,8 +106,8 @@ function saveRubleIncome({ owner, cents, date, name, workType }, { file = DEFAUL
       throw new Error('Некорректный доход.');
     }
     const incomes = await loadRubleIncomes({ file });
-    const creditedChars = earnedChars(cents, workType);
-    const income = { id: crypto.randomUUID(), owner, cents, date, name: name.trim(), workType, creditedChars };
+    const creditedChars = earnedChars(cents);
+    const income = { id: crypto.randomUUID(), owner, cents, date, name: name.trim(), creditedChars };
     incomes.push(income);
     await writeJson(file, { incomes });
     return income;
@@ -164,4 +160,4 @@ function formatRubleIncomes(incomes, { year, month } = {}) {
   return messages;
 }
 
-module.exports = { WORK_TYPES, earnedChars, loadCharBalances, removeChars, rubleMonthName, loadRubleIncomes, saveRubleIncome, parseRubleAmount, rubleAmount, formatRubleIncomes };
+module.exports = { earnedChars, loadCharBalances, removeChars, rubleMonthName, loadRubleIncomes, saveRubleIncome, parseRubleAmount, rubleAmount, formatRubleIncomes };

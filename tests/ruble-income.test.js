@@ -11,13 +11,16 @@ test('ruble incomes persist concurrently, preserve cents and reject invalid reco
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const options = { file: path.join(dir, 'incomes.json') };
   assert.deepEqual(await loadRubleIncomes(options), []);
-  const record = { owner: 123, cents: 100050, date: '2026-01-01', name: 'Заказ', workType: 'beta' };
+  const record = { owner: 123, cents: 100050, date: '2026-01-01', name: 'Заказ' };
   await Promise.all([saveRubleIncome(record, options), saveRubleIncome({ ...record, owner: 456 }, options)]);
   assert.equal((await loadRubleIncomes(options)).length, 2);
   for (const invalid of [{ cents: 0 }, { owner: 0 }, { date: '2026-02-30' }, { name: '' }]) {
     await assert.rejects(saveRubleIncome({ ...record, ...invalid }, options));
   }
-  assert.equal((await loadRubleIncomes(options))[0].cents, 100050);
+  const saved = (await loadRubleIncomes(options))[0];
+  assert.equal(saved.cents, 100050);
+  assert.equal(saved.creditedChars, 40020);
+  assert.equal(Object.hasOwn(saved, 'workType'), false);
   assert.equal(parseRubleAmount('1000,50'), 100050);
   for (const invalid of ['0', '-1', '1.001', 'abc', '999999999999999999']) {
     assert.equal(parseRubleAmount(invalid), null);
@@ -54,21 +57,23 @@ test('character balances use openings, new payments and removals without recount
   await fs.writeFile(options.file, JSON.stringify({ incomes: [
     { owner: 123, name: 'Анна', cents: 100000, date: '2026-01-01' },
     { owner: 456, name: 'Анна', cents: 100000, date: '2026-01-01' },
+    { owner: 123, name: 'Старый заказ', cents: 100000, date: '2026-01-01', workType: 'full', creditedChars: 20000 },
   ] }));
   await fs.writeFile(options.charsFile, JSON.stringify({
     openings: [{ owner: 123, name: 'Анна', chars: 14300 }, { owner: 456, name: 'Анна', chars: 100 }],
     removals: [],
   }));
-  assert.deepEqual(await loadCharBalances({ ...options, owner: 123 }), [{ name: 'Анна', chars: 14300 }]);
-  await saveRubleIncome({ owner: 123, name: 'Анна', cents: 100000, date: '2026-12-01', workType: 'beta' }, options);
-  await saveRubleIncome({ owner: 123, name: 'Редактор', cents: 50000, date: '2026-12-01', workType: 'full' }, options);
+  assert.deepEqual(await loadCharBalances({ ...options, owner: 123 }), [{ name: 'Анна', chars: 14300 }, { name: 'Старый заказ', chars: 20000 }]);
+  await saveRubleIncome({ owner: 123, name: 'Анна', cents: 100000, date: '2026-12-01' }, options);
+  await saveRubleIncome({ owner: 123, name: 'Редактор', cents: 50000, date: '2026-12-01' }, options);
   assert.deepEqual(await loadCharBalances({ ...options, owner: 123 }),
-    [{ name: 'Анна', chars: 54300 }, { name: 'Редактор', chars: 10000 }]);
-  assert.equal(earnedChars(100050, 'beta'), 40020);
-  assert.equal(earnedChars(100000, 'full'), 20000);
-  assert.equal(earnedChars(1, 'beta'), 0);
-  await assert.rejects(saveRubleIncome({ owner: 123, name: 'Анна', cents: 100000,
-    date: '2026-12-01', workType: 'unknown' }, options));
+    [{ name: 'Анна', chars: 54300 }, { name: 'Старый заказ', chars: 20000 }, { name: 'Редактор', chars: 20000 }]);
+  assert.equal(earnedChars(100050), 40020);
+  assert.equal(earnedChars(100000), 40000);
+  assert.equal(earnedChars(1), 0);
+  for (const cents of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => earnedChars(cents));
+  }
   const removal = { owner: 123, name: 'Анна', chars: 40000 };
   const results = await Promise.allSettled([removeChars(removal, options), removeChars(removal, options)]);
   assert.equal(results.filter((result) => result.status === 'fulfilled').length, 2);
@@ -81,15 +86,15 @@ test('character balances use openings, new payments and removals without recount
   assert.equal(JSON.parse(await fs.readFile(options.charsFile)).removals.length, 2);
   await removeChars({ owner: 123, name: 'Анна', chars: 14300 }, options);
   assert.equal((await loadCharBalances({ ...options, owner: 123 }))[0].chars, -40000);
-  await saveRubleIncome({ owner: 123, name: 'Анна', cents: 100000, date: '2026-12-02', workType: 'beta' }, options);
+  await saveRubleIncome({ owner: 123, name: 'Анна', cents: 100000, date: '2026-12-02' }, options);
   assert.equal((await loadCharBalances({ ...options, owner: 123 }))[0].chars, 0);
 });
 
-test('income with work type and zero balance is available without an opening file', async (t) => {
+test('new income credits characters without an opening file', async (t) => {
   const { loadCharBalances } = require('../src/services/ruble-income.service');
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'chars-new-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const options = { file: path.join(dir, 'incomes.json'), charsFile: path.join(dir, 'chars.json') };
-  await saveRubleIncome({ owner: 123, cents: 100000, date: '2026-12-01', name: 'Новый', workType: 'full' }, options);
-  assert.deepEqual(await loadCharBalances({ ...options, owner: 123 }), [{ name: 'Новый', chars: 20000 }]);
+  await saveRubleIncome({ owner: 123, cents: 100000, date: '2026-12-01', name: 'Новый' }, options);
+  assert.deepEqual(await loadCharBalances({ ...options, owner: 123 }), [{ name: 'Новый', chars: 40000 }]);
 });

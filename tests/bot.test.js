@@ -693,11 +693,7 @@ test('ruble income asks amount, date and learned name; saves for its owner', asy
   const names = sent.at(-1)[2].reply_markup.inline_keyboard;
   assert.deepEqual(names.map((row) => row[0].text), ['Зарплата']);
   await bot.handleUpdate(callbackUpdate(names[0][0].callback_data));
-  const work = sent.at(-1)[2].reply_markup.inline_keyboard;
-  assert.deepEqual(work.map((row) => row[0].text), ['Бета/Гамма', 'Полная редактура']);
-  assert.equal(saved.length, 0);
-  await bot.handleUpdate(callbackUpdate(work[0][0].callback_data));
-  assert.deepEqual(saved, [{ owner: ownerId, cents: 100050, date: '2026-01-01', name: 'Зарплата', workType: 'beta' }]);
+  assert.deepEqual(saved, [{ owner: ownerId, cents: 100050, date: '2026-01-01', name: 'Зарплата' }]);
   await bot.handleUpdate(callbackUpdate(names[0][0].callback_data));
   assert.equal(saved.length, 1);
 
@@ -705,9 +701,8 @@ test('ruble income asks amount, date and learned name; saves for its owner', asy
   await bot.handleUpdate(messageUpdate({ content: { text: '50' } }));
   await bot.handleUpdate(messageUpdate({ content: { text: '02.01.2026' } }));
   await bot.handleUpdate(messageUpdate({ content: { text: 'Подарок' } }));
-  await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[1][0].callback_data));
   assert.equal(saved[1].name, 'Подарок');
-  assert.equal(saved[1].workType, 'full');
+  assert.equal(saved[1].workType, undefined);
   assert.ok(edited.some((args) => args[3]?.inline_keyboard?.length === 0));
 });
 
@@ -748,10 +743,9 @@ test('ruble entry supports cancel, empty reports and save retry', async () => {
   await bot.handleUpdate(messageUpdate({ content: { text: '100' } }));
   await bot.handleUpdate(messageUpdate({ content: { text: '01.01.2026' } }));
   await bot.handleUpdate(messageUpdate({ content: { text: 'Заказ' } }));
-  await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
   assert.match(sent.at(-1)[1], /Не удалось сохранить/);
   fail = false;
-  await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
+  await bot.handleUpdate(messageUpdate({ content: { text: 'Заказ' } }));
   assert.match(sent.at(-1)[1], /Доход сохранён/);
 });
 
