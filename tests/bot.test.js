@@ -762,17 +762,18 @@ test('show_chars formats balances and remove_chars selects name before spending'
     },
   });
   await bot.handleUpdate(messageUpdate({ content: { text: '/show_chars' } }));
-  assert.equal(sent.at(-1)[1], 'Анна – 14 300 знаков\nЯкулатор – 2 470 знаков');
+  assert.equal(sent.at(-1)[1], 'Анна: <b>14 300</b> знаков\nЯкулатор: <b>2 470</b> знаков');
+  assert.equal(sent.at(-1)[2].parse_mode, 'HTML');
   await bot.handleUpdate(messageUpdate({ content: { text: '/remove_chars' } }));
   const people = sent.at(-1)[2].reply_markup.inline_keyboard;
   assert.deepEqual(people.map((row) => row[0].text), ['Анна', 'Якулатор']);
   await bot.handleUpdate(callbackUpdate(people[0][0].callback_data));
   assert.ok(edited.length);
   await bot.handleUpdate(messageUpdate({ content: { text: '0' } }));
-  assert.match(sent.at(-1)[1], /положительное целое/);
+  assert.match(sent.at(-1)[1], /целое число знаков, отличное от нуля/);
   await bot.handleUpdate(messageUpdate({ content: { text: '13 000' } }));
   assert.deepEqual(spent, [{ owner: ownerId, name: 'Анна', chars: 13000 }]);
-  assert.equal(sent.at(-1)[1], 'Анна – -1 300 знаков');
+  assert.equal(sent.at(-1)[1], 'Анна: <b>-1 300</b> знаков');
   await bot.handleUpdate(callbackUpdate(people[0][0].callback_data));
   assert.equal(spent.length, 1);
 });
@@ -791,4 +792,25 @@ test('character commands handle empty data, cancellation and storage errors', as
   const empty = createHarness({ readCharBalances: async () => [] });
   await empty.bot.handleUpdate(messageUpdate({ content: { text: '/show_chars' } }));
   assert.match(empty.sent.at(-1)[1], /пока нет/);
+});
+
+test('negative character spending accepts grouped input and increases the balance', async () => {
+  const spent = [];
+  const { bot, sent } = createHarness({
+    readCharBalances: async () => [{ name: 'Анна', chars: 100 }],
+    spendChars: async (request) => {
+      spent.push(request);
+      return { name: request.name, chars: 100 - request.chars };
+    },
+  });
+  await bot.handleUpdate(messageUpdate({ content: { text: '/remove_chars' } }));
+  await bot.handleUpdate(callbackUpdate(sent.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data));
+  assert.match(sent.at(-1)[1], /Отрицательное число увеличит остаток/);
+  for (const text of ['-1,5', '-0', '9007199254740992']) {
+    await bot.handleUpdate(messageUpdate({ content: { text } }));
+    assert.equal(spent.length, 0);
+  }
+  await bot.handleUpdate(messageUpdate({ content: { text: '-1 000' } }));
+  assert.deepEqual(spent, [{ owner: ownerId, name: 'Анна', chars: -1000 }]);
+  assert.equal(sent.at(-1)[1], 'Анна: <b>1 100</b> знаков');
 });

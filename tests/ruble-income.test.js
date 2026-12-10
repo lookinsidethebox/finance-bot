@@ -79,7 +79,7 @@ test('character balances use openings, new payments and removals without recount
   assert.equal(results.filter((result) => result.status === 'fulfilled').length, 2);
   assert.equal((await loadCharBalances({ ...options, owner: 123 }))[0].chars, -25700);
   assert.deepEqual(await loadCharBalances({ ...options, owner: 456 }), [{ name: 'Анна', chars: 100 }]);
-  for (const chars of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+  for (const chars of [0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
     await assert.rejects(removeChars({ owner: 123, name: 'Анна', chars }, options));
   }
   await assert.rejects(removeChars({ owner: 999, name: 'Анна', chars: 1 }, options));
@@ -88,6 +88,10 @@ test('character balances use openings, new payments and removals without recount
   assert.equal((await loadCharBalances({ ...options, owner: 123 }))[0].chars, -40000);
   await saveRubleIncome({ owner: 123, name: 'Анна', cents: 100000, date: '2026-12-02' }, options);
   assert.equal((await loadCharBalances({ ...options, owner: 123 }))[0].chars, 0);
+  const incomesBefore = await fs.readFile(options.file, 'utf8');
+  await removeChars({ owner: 123, name: 'Анна', chars: -1000 }, options);
+  assert.equal((await loadCharBalances({ ...options, owner: 123 }))[0].chars, 1000);
+  assert.equal(await fs.readFile(options.file, 'utf8'), incomesBefore);
 });
 
 test('new income credits characters without an opening file', async (t) => {

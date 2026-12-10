@@ -65,7 +65,7 @@ async function loadCharBalances({ owner, file = DEFAULT_FILE, charsFile = DEFAUL
 
 function removeChars({ owner, name, chars }, options = {}) {
   const task = queue.then(async () => {
-    if (!Number.isSafeInteger(chars) || chars <= 0) throw new Error('Введите положительное целое число знаков.');
+    if (!Number.isSafeInteger(chars) || chars === 0) throw new Error('Введите целое число знаков, отличное от нуля.');
     const balances = await loadCharBalances({ ...options, owner });
     const balance = balances.find((item) => item.name === name);
     if (!balance) throw new Error('Наименование дохода не найдено.');

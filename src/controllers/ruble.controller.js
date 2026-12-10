@@ -4,6 +4,11 @@ const { loadRubleIncomes, saveRubleIncome, parseRubleAmount, rubleAmount,
   formatRubleIncomes, rubleMonthName, loadCharBalances, removeChars } = require('../services/ruble-income.service');
 const { parseReportDate, availableYears, availableMonths } = require('../services/statistics.service');
 
+function formatCharBalance({ name, chars }) {
+  const escapedName = name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  return `${escapedName}: <b>${groupAmount(chars)}</b> знаков`;
+}
+
 function buttons(token, kind, values) {
   return { reply_markup: { inline_keyboard: values.map(([value, text]) =>
     [{ text, callback_data: `ruble:${kind}:${token}:${value}` }]) } };
@@ -44,14 +49,14 @@ function registerRubleController(bot, { state, mainButtons,
       } else if (kind === 'show-chars') {
         let message = '';
         for (const balance of balances) {
-          const line = `${balance.name} – ${groupAmount(balance.chars)} знаков`;
+          const line = formatCharBalance(balance);
           if (message.length + line.length + 1 > 3900) {
-            await context.reply(message);
+            await context.reply(message, { parse_mode: 'HTML' });
             message = '';
           }
           message += (message ? '\n' : '') + line;
         }
-        if (message) await context.reply(message, mainButtons);
+        if (message) await context.reply(message, { ...mainButtons, parse_mode: 'HTML' });
       } else {
         const token = crypto.randomBytes(4).toString('hex');
         state.set(context.chat.id, { step: 'ruble-chars-person', balances, token });
@@ -103,7 +108,7 @@ function registerRubleController(bot, { state, mainButtons,
         && pending.balances[Number(value)]) {
         const balance = pending.balances[Number(value)];
         state.set(context.chat.id, { step: 'ruble-chars-amount', name: balance.name });
-        await context.reply(`Сколько знаков списать для ${balance.name}? Остаток: ${groupAmount(balance.chars)} знаков. Для отмены отправьте /cancel.`);
+        await context.reply(`Сколько знаков списать для ${balance.name}? Остаток: ${groupAmount(balance.chars)} знаков. Отрицательное число увеличит остаток, например -1 000. Для отмены отправьте /cancel.`);
       } else if (kind === 'year' && pending.step === 'ruble-year' && pending.years.includes(value)) {
         const months = availableMonths(pending.incomes, value);
         state.set(context.chat.id, { ...pending, step: 'ruble-month', year: value, months });
@@ -142,15 +147,15 @@ function registerRubleController(bot, { state, mainButtons,
       return next();
     } else if (pending.step === 'ruble-chars-amount') {
       const normalized = (input || '').replace(/[ \u00a0\u202f]/g, '');
-      const chars = /^\d+$/.test(normalized) ? Number(normalized) : NaN;
-      if (!Number.isSafeInteger(chars) || chars <= 0) {
-        await context.reply('Введите положительное целое число знаков.');
+      const chars = /^-?\d+$/.test(normalized) ? Number(normalized) : NaN;
+      if (!Number.isSafeInteger(chars) || chars === 0) {
+        await context.reply('Введите целое число знаков, отличное от нуля. Отрицательное число увеличит остаток.');
         return;
       }
       try {
         const result = await spendChars({ owner: context.from.id, name: pending.name, chars });
         state.delete(context.chat.id);
-        await context.reply(`${result.name} – ${groupAmount(result.chars)} знаков`, mainButtons);
+        await context.reply(formatCharBalance(result), { ...mainButtons, parse_mode: 'HTML' });
       } catch (error) {
         await context.reply(`Не удалось списать знаки. ${error.message} Попробуйте ещё раз.`);
       }
